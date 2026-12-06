@@ -1,0 +1,8 @@
+{
+  "id": "msme-wholesale-v1",
+  "name": "MSME B2B Wholesale & GST",
+  "version": "2.1.0",
+  "maxAutoDiscountPercent": 12,
+  "requireHitlForExternalDispatch": true,
+  "allowedActions": ["GENERATE_GST_QUOTE", "DISPATCH_INVOICE_DRAFT", "VERIFY_DISTRIBUTOR"]
+}

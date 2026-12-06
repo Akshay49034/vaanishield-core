@@ -1,0 +1,8 @@
+{
+  "id": "realestate-brokerage-v1",
+  "name": "Real Estate & Site Visit Ops",
+  "version": "1.0.4",
+  "maxAutoDiscountPercent": 5,
+  "requireHitlForExternalDispatch": true,
+  "allowedActions": ["SCHEDULE_SITE_VISIT", "SEND_BROCHURE_QUOTE", "LOG_KYC_LEAD"]
+}
