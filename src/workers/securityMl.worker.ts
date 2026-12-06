@@ -76,6 +76,24 @@ function makeProgressCallback(model: 'INJECTION' | 'NER', modelId: string) {
   };
 }
 
+const MODEL_DOWNLOAD_TIMEOUT_MS = 6000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function loadModels(): Promise<void> {
   const preferredDevice = await detectDevice();
   activeBackend = preferredDevice === 'webgpu' ? 'WEBGPU' : 'WASM';
@@ -105,10 +123,14 @@ async function loadModels(): Promise<void> {
             progress: 0,
           },
         });
-        injectionPipe = await pipeline('text-classification', attempt.modelId, {
-          device: attempt.device,
-          progress_callback: makeProgressCallback('INJECTION', attempt.modelId),
-        });
+        injectionPipe = await withTimeout(
+          pipeline('text-classification', attempt.modelId, {
+            device: attempt.device,
+            progress_callback: makeProgressCallback('INJECTION', attempt.modelId),
+          }),
+          MODEL_DOWNLOAD_TIMEOUT_MS,
+          'INJECTION_MODEL_TIMEOUT'
+        );
         activeInjectionModel = attempt.modelId;
         activeBackend = attempt.device === 'webgpu' ? 'WEBGPU' : 'WASM';
         postMsg({
@@ -154,10 +176,14 @@ async function loadModels(): Promise<void> {
             progress: 0,
           },
         });
-        nerPipe = await pipeline('token-classification', NER_MODEL, {
-          device,
-          progress_callback: makeProgressCallback('NER', NER_MODEL),
-        });
+        nerPipe = await withTimeout(
+          pipeline('token-classification', NER_MODEL, {
+            device,
+            progress_callback: makeProgressCallback('NER', NER_MODEL),
+          }),
+          MODEL_DOWNLOAD_TIMEOUT_MS,
+          'NER_MODEL_TIMEOUT'
+        );
         postMsg({
           type: 'MODEL_PROGRESS',
           payload: {
@@ -184,7 +210,39 @@ async function loadModels(): Promise<void> {
     });
   };
 
-  await Promise.all([loadInjection(), loadNer()]);
+  try {
+    await withTimeout(
+      Promise.all([loadInjection(), loadNer()]),
+      MODEL_DOWNLOAD_TIMEOUT_MS,
+      'ONNX_INIT_TIMEOUT'
+    );
+  } catch {
+    if (!injectionPipe) {
+      activeInjectionModel = 'heuristic-fallback-guard';
+      activeBackend = 'HEURISTIC_FALLBACK';
+      postMsg({
+        type: 'MODEL_PROGRESS',
+        payload: {
+          model: 'INJECTION',
+          modelId: activeInjectionModel,
+          status: 'fallback',
+          progress: 100,
+        },
+      });
+    }
+    if (!nerPipe) {
+      postMsg({
+        type: 'MODEL_PROGRESS',
+        payload: {
+          model: 'NER',
+          modelId: NER_MODEL,
+          status: 'fallback',
+          progress: 100,
+        },
+      });
+    }
+  }
+
   postMsg({
     type: 'READY',
     backend: activeBackend,

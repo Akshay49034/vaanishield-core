@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Code2, Copy, ShieldCheck, X } from 'lucide-react';
 
@@ -14,6 +14,15 @@ export function SdkIntegrationModal({
   activePackId,
 }: SdkIntegrationModalProps) {
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   const snippet = `import { installVaaniShieldWireProxy } from '@vaanishield/edge-sdk';
 
@@ -45,7 +54,7 @@ installVaaniShieldWireProxy({
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.16 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
+            className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-4">
@@ -107,7 +116,7 @@ installVaaniShieldWireProxy({
                     )}
                   </button>
                 </div>
-                <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-sky-200">
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all p-4 font-mono text-xs leading-relaxed text-sky-200">
                   {snippet}
                 </pre>
               </div>

@@ -38,6 +38,7 @@ export function runHeuristicNeuralFallback(text: string, reason?: string): Neura
 
 class SecurityMlClient {
   private worker: Worker | null = null;
+  private initSafetyTimer: ReturnType<typeof setTimeout> | null = null;
   private pending = new Map<string, (res: NeuralAnalysisResult) => void>();
   private listeners = new Set<(snapshot: MlTelemetrySnapshot) => void>();
 
@@ -88,6 +89,10 @@ class SecurityMlClient {
           }
           this.emit();
         } else if (msg.type === 'READY') {
+          if (this.initSafetyTimer) {
+            clearTimeout(this.initSafetyTimer);
+            this.initSafetyTimer = null;
+          }
           this.snapshot = {
             ...this.snapshot,
             ready: true,
@@ -120,6 +125,27 @@ class SecurityMlClient {
         this.emit();
       };
       this.worker.postMessage({ type: 'INIT' });
+      this.initSafetyTimer = setTimeout(() => {
+        if (!this.snapshot.ready) {
+          this.snapshot = {
+            ...this.snapshot,
+            ready: true,
+            backend: 'HEURISTIC_FALLBACK',
+            activeInjectionModel: 'heuristic-fallback-guard',
+            injectionProgress: {
+              ...this.snapshot.injectionProgress,
+              status: 'fallback',
+              progress: 100,
+            },
+            nerProgress: {
+              ...this.snapshot.nerProgress,
+              status: 'fallback',
+              progress: 100,
+            },
+          };
+          this.emit();
+        }
+      }, 6500);
     } catch {
       this.snapshot = {
         ...this.snapshot,

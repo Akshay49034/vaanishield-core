@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Background,
   Controls,
   MarkerType,
   ReactFlow,
+  useReactFlow,
   type Edge,
   type Node,
 } from '@xyflow/react';
@@ -85,12 +86,36 @@ const NODE_TYPES = {
   firewallNode: CustomFirewallNode,
 };
 
+function AutoFitOnDrawerToggle({ drawerOpen }: { drawerOpen: boolean }) {
+  const { fitView } = useReactFlow();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void fitView({ padding: 0.16, duration: 200 });
+    }, 45);
+    return () => window.clearTimeout(timer);
+  }, [drawerOpen, fitView]);
+
+  return null;
+}
+
 interface PipelineCanvasProps {
   snapshot: WireInterceptionSnapshot | null;
 }
 
 export function PipelineCanvas({ snapshot }: PipelineCanvasProps) {
   const [selectedStageId, setSelectedStageId] = useState<StageId | null>(null);
+
+  useEffect(() => {
+    if (!selectedStageId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedStageId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedStageId]);
 
   const maxLatencyMs = useMemo(() => {
     if (!snapshot) return 10;
@@ -189,14 +214,14 @@ export function PipelineCanvas({ snapshot }: PipelineCanvasProps) {
   }, [selectedStageId, snapshot]);
 
   return (
-    <section className="relative flex h-full flex-col bg-[#F8FAFC]">
+    <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[#F8FAFC]">
       {/* Canvas Header Strip */}
-      <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-4 py-2.5">
-        <div>
+      <div className="flex shrink-0 items-center justify-between border-b border-[#E2E8F0] bg-white px-4 py-2.5">
+        <div className="min-w-0">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900">
             Zero-Trust Interception Pipeline
           </h2>
-          <p className="text-[11px] text-slate-500">
+          <p className="truncate text-[11px] text-slate-500">
             Click any hardware node to inspect tokens, AES-GCM/SHA-256 state &amp; FSM trace
           </p>
         </div>
@@ -210,7 +235,12 @@ export function PipelineCanvas({ snapshot }: PipelineCanvasProps) {
                   : 'border-amber-200 bg-amber-50 text-amber-800'
             }`}
           >
-            {snapshot.fsmState} · {snapshot.abortedBeforeNetwork ? '403 ABORTED' : snapshot.finalRehydratedOutput ? '200 SENT' : '202 ESCROW'}
+            {snapshot.fsmState} ·{' '}
+            {snapshot.abortedBeforeNetwork
+              ? '403 ABORTED'
+              : snapshot.finalRehydratedOutput
+                ? '200 SENT'
+                : '202 ESCROW'}
           </span>
         ) : (
           <span className="shrink-0 whitespace-nowrap rounded-md border border-[#E2E8F0] bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-500">
@@ -219,136 +249,144 @@ export function PipelineCanvas({ snapshot }: PipelineCanvasProps) {
         )}
       </div>
 
-      {/* ReactFlow DAG */}
-      <div className="relative flex-1">
+      {/* ReactFlow DAG (resizes cleanly when drawer opens) */}
+      <div className="relative min-h-0 flex-1">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={NODE_TYPES}
-          onNodeClick={(_event, node) => setSelectedStageId(node.id as StageId)}
+          onNodeClick={(_event, node) =>
+            setSelectedStageId((curr) => (curr === node.id ? null : (node.id as StageId)))
+          }
           fitView
           fitViewOptions={{ padding: 0.16 }}
           nodesDraggable={false}
           proOptions={{ hideAttribution: true }}
         >
+          <AutoFitOnDrawerToggle drawerOpen={Boolean(selectedTelemetry)} />
           <Background color="#CBD5E1" gap={18} size={1} />
           <Controls showInteractive={false} />
         </ReactFlow>
-
-        {/* Inline Node Telemetry & FSM Trace Card */}
-        {selectedTelemetry && (
-          <div className="absolute right-4 bottom-4 left-4 z-20 rounded-xl border border-[#CBD5E1] bg-white/95 p-4 shadow-xl backdrop-blur-xs">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-2.5">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900">
-                    {selectedTelemetry.label}
-                  </span>
-                  <StatusBadge status={selectedTelemetry.status} />
-                  <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
-                    {selectedTelemetry.cryptoBadge}
-                  </span>
-                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                    FSM: {selectedTelemetry.fsmState}
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold text-sky-700">
-                    {selectedTelemetry.latencyMs} ms
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-600">
-                  {selectedTelemetry.summary}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close stage telemetry card"
-                onClick={() => setSelectedStageId(null)}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-3 grid grid-cols-1 gap-3 text-[11px] sm:grid-cols-3">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
-                  Input Tokens
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {selectedTelemetry.inputTokens.map((tok, idx) => (
-                    <span
-                      key={`${tok}-${idx}`}
-                      className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200"
-                    >
-                      {tok}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
-                  Output Tokens
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {selectedTelemetry.outputTokens.map((tok, idx) => (
-                    <span
-                      key={`${tok}-${idx}`}
-                      className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-800 ring-1 ring-sky-200"
-                    >
-                      {tok}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
-                  Cryptographic State
-                </div>
-                <div className="truncate font-mono text-[10px] font-semibold text-emerald-700" title={selectedTelemetry.cryptoState}>
-                  {selectedTelemetry.cryptoState}
-                </div>
-                <div className="mt-1 font-mono text-[10px] text-slate-500">
-                  Exec: {selectedTelemetry.latencyMs} ms
-                </div>
-              </div>
-            </div>
-
-            {/* Deterministic FSM Transition Trace */}
-            {snapshot && snapshot.fsmTrace.length > 0 && (
-              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5">
-                <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-semibold uppercase text-slate-500">
-                  <span>Deterministic FSM Invariant Trace ({snapshot.fsmTrace.length} transitions)</span>
-                  <span className="text-emerald-700">INVARIANTS VERIFIED</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
-                  {snapshot.fsmTrace.map((step, idx) => {
-                    const isCurrent = step.to === selectedTelemetry.fsmState;
-                    return (
-                      <div key={step.step} className="flex items-center gap-1">
-                        {idx > 0 && <ArrowRight className="h-3 w-3 text-slate-400" />}
-                        <span
-                          title={step.guardCondition}
-                          className={`rounded px-1.5 py-0.5 font-semibold ${
-                            step.to === 'QUARANTINED'
-                              ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-300'
-                              : isCurrent
-                                ? 'bg-slate-900 text-white'
-                                : 'bg-white text-slate-700 ring-1 ring-slate-200'
-                          }`}
-                        >
-                          {step.to}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </div>
+
+      {/* Docked Bottom Node Telemetry & FSM Trace Drawer */}
+      {selectedTelemetry && (
+        <div className="max-h-[44%] shrink-0 overflow-y-auto border-t border-[#CBD5E1] bg-white p-3.5 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+          <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-900">
+                  {selectedTelemetry.label}
+                </span>
+                <StatusBadge status={selectedTelemetry.status} />
+                <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+                  {selectedTelemetry.cryptoBadge}
+                </span>
+                <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                  FSM: {selectedTelemetry.fsmState}
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-sky-700">
+                  {selectedTelemetry.latencyMs} ms
+                </span>
+              </div>
+              <p className="mt-1 break-words text-[11px] text-slate-600">
+                {selectedTelemetry.summary}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close stage telemetry card"
+              onClick={() => setSelectedStageId(null)}
+              className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 text-[11px] sm:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
+                Input Tokens
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {selectedTelemetry.inputTokens.map((tok, idx) => (
+                  <span
+                    key={`${tok}-${idx}`}
+                    className="break-all rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200"
+                  >
+                    {tok}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
+                Output Tokens
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {selectedTelemetry.outputTokens.map((tok, idx) => (
+                  <span
+                    key={`${tok}-${idx}`}
+                    className="break-all rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] text-sky-800 ring-1 ring-sky-200"
+                  >
+                    {tok}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+              <div className="mb-1 font-mono text-[10px] font-semibold uppercase text-slate-500">
+                Cryptographic State
+              </div>
+              <div
+                className="break-all font-mono text-[10px] font-semibold text-emerald-700"
+                title={selectedTelemetry.cryptoState}
+              >
+                {selectedTelemetry.cryptoState}
+              </div>
+              <div className="mt-1 font-mono text-[10px] text-slate-500">
+                Exec: {selectedTelemetry.latencyMs} ms
+              </div>
+            </div>
+          </div>
+
+          {/* Deterministic FSM Transition Trace */}
+          {snapshot && snapshot.fsmTrace.length > 0 && (
+            <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2">
+              <div className="mb-1 flex items-center justify-between font-mono text-[10px] font-semibold uppercase text-slate-500">
+                <span>
+                  Deterministic FSM Invariant Trace ({snapshot.fsmTrace.length} transitions)
+                </span>
+                <span className="text-emerald-700">INVARIANTS VERIFIED</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                {snapshot.fsmTrace.map((step, idx) => {
+                  const isCurrent = step.to === selectedTelemetry.fsmState;
+                  return (
+                    <div key={step.step} className="flex items-center gap-1">
+                      {idx > 0 && <ArrowRight className="h-3 w-3 text-slate-400" />}
+                      <span
+                        title={step.guardCondition}
+                        className={`rounded px-1.5 py-0.5 font-semibold ${
+                          step.to === 'QUARANTINED'
+                            ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-300'
+                            : isCurrent
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-white text-slate-700 ring-1 ring-slate-200'
+                        }`}
+                      >
+                        {step.to}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

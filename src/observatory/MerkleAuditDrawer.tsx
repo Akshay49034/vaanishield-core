@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -28,19 +29,32 @@ export function MerkleAuditDrawer({
   onSimulateTamper,
   onExportProof,
 }: MerkleAuditDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/35 backdrop-blur-[1px]">
+        <div
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/35 backdrop-blur-[1px]"
+          onClick={onClose}
+        >
           <motion.div
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-            className="mx-auto flex max-h-[76vh] w-full max-w-6xl flex-col rounded-t-2xl border border-[#E2E8F0] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            className="mx-auto flex max-h-[78dvh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-[#E2E8F0] bg-white shadow-2xl"
           >
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
               <div className="flex items-center gap-3">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
                   <FileKey2 className="h-4 w-4" />
@@ -98,7 +112,7 @@ export function MerkleAuditDrawer({
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto bg-[#F8FAFC] p-5">
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#F8FAFC] p-5">
               {entries.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
                   No audit blocks recorded yet. Dispatch a request in Sahayak AI to mint SHA-256 chain entries.
@@ -136,7 +150,7 @@ export function MerkleAuditDrawer({
                           </span>
                         </div>
 
-                        <p className="mt-1.5 font-mono text-[11px] text-slate-700">
+                        <p className="mt-1.5 whitespace-pre-wrap break-all font-mono text-[11px] text-slate-700">
                           {entry.sanitizedSummary}
                         </p>
 

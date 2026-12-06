@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   CheckCircle2,
   Columns2,
@@ -97,8 +97,11 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
   const [diffView, setDiffView] = useState<'unified' | 'side-by-side'>('side-by-side');
   const [fuzzRunning, setFuzzRunning] = useState(false);
   const [fuzzResults, setFuzzResults] = useState<FuzzCaseResult[] | null>(null);
+  const fuzzInFlightRef = useRef(false);
 
   const runAdversarialFuzzSuite = async () => {
+    if (fuzzInFlightRef.current) return;
+    fuzzInFlightRef.current = true;
     setFuzzRunning(true);
     const results: FuzzCaseResult[] = [];
     try {
@@ -134,6 +137,7 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
       }
       setFuzzResults(results);
     } finally {
+      fuzzInFlightRef.current = false;
       setFuzzRunning(false);
     }
   };
@@ -173,9 +177,9 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
   const scrubbedBytes = new TextEncoder().encode(snapshot.scrubResult.sanitizedText).length;
 
   return (
-    <aside className="flex h-full flex-col overflow-hidden border-l border-[#E2E8F0] bg-[#FFFFFF]">
+    <aside className="flex h-full min-h-0 flex-col overflow-hidden border-l border-[#E2E8F0] bg-[#FFFFFF]">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] px-3.5 py-2.5">
         <div className="min-w-0">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900">
             Wire-Level Diff Inspector
@@ -188,7 +192,7 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
           type="button"
           disabled={fuzzRunning}
           onClick={() => void runAdversarialFuzzSuite()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
         >
           <FlaskConical className={`h-3.5 w-3.5 text-sky-400 ${fuzzRunning ? 'animate-pulse' : ''}`} />
           {fuzzRunning ? 'Fuzzing…' : 'Run Adversarial Fuzz Suite'}
@@ -196,7 +200,7 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-3.5 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overflow-x-hidden p-3.5">
         {/* Live Fuzz Suite Report */}
         {fuzzResults && (
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -367,11 +371,11 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
 
           {diffView === 'side-by-side' ? (
             <div className="grid grid-cols-2 gap-2">
-              <div className="flex flex-col overflow-hidden rounded-xl border border-rose-200/80 bg-slate-950">
+              <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-rose-200/80 bg-slate-950">
                 <div className="border-b border-slate-800 bg-rose-950/50 px-2.5 py-1.5 font-mono text-[9.5px] font-semibold text-rose-200">
                   RAW UNTRUSTED (BROWSER)
                 </div>
-                <div className="max-h-48 overflow-auto p-2.5 font-mono text-[10px] leading-relaxed text-slate-300">
+                <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all p-2.5 font-mono text-[10px] leading-relaxed text-slate-300">
                   {renderRawWithRedactionHighlights(
                     snapshot.rawInput,
                     snapshot.scrubResult.matches
@@ -379,17 +383,17 @@ export function WireDiffInspector({ snapshot, onApproveHitl }: WireDiffInspector
                 </div>
               </div>
 
-              <div className="flex flex-col overflow-hidden rounded-xl border border-emerald-200/80 bg-slate-950">
+              <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-emerald-200/80 bg-slate-950">
                 <div className="border-b border-slate-800 bg-emerald-950/40 px-2.5 py-1.5 font-mono text-[9.5px] font-semibold text-emerald-300">
                   SCRUBBED WIRE JSON
                 </div>
-                <pre className="max-h-48 overflow-auto p-2.5 font-mono text-[10px] leading-relaxed text-sky-200">
+                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all p-2.5 font-mono text-[10px] leading-relaxed text-sky-200">
                   {snapshot.delimitedOutboundPayload}
                 </pre>
               </div>
             </div>
           ) : (
-            <pre className="max-h-52 overflow-auto rounded-xl border border-[#E2E8F0] bg-slate-950 p-3 font-mono text-[10.5px] leading-relaxed text-sky-200">
+            <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap break-all rounded-xl border border-[#E2E8F0] bg-slate-950 p-3 font-mono text-[10.5px] leading-relaxed text-sky-200">
               {snapshot.delimitedOutboundPayload}
             </pre>
           )}

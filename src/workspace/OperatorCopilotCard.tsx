@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertOctagon,
   CheckCircle2,
@@ -128,6 +128,19 @@ export function OperatorCopilotCard({
   const [searchQuery, setSearchQuery] = useState('');
   const [editingInquiry, setEditingInquiry] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
 
   const selectedThread: CustomerThread = useMemo(
     () => CUSTOMER_THREADS.find((t) => t.id === selectedThreadId) ?? CUSTOMER_THREADS[0],
@@ -146,20 +159,52 @@ export function OperatorCopilotCard({
   }, [searchQuery]);
 
   const toggleVoiceInput = () => {
-    const win = window as unknown as Record<string, unknown>;
-    const SpeechRecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRecognitionCtor || isListening) {
+    setSpeechError(null);
+    if (isListening) {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {
+        // Ignore stop errors
+      }
       setIsListening(false);
       return;
     }
+
+    if (typeof window === 'undefined') {
+      setSpeechError('Voice recognition unavailable outside browser.');
+      return;
+    }
+
+    const win = window as unknown as Record<string, unknown>;
+    const SpeechRecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (typeof SpeechRecognitionCtor !== 'function') {
+      setSpeechError('Voice input unsupported in this browser (try Chrome/Edge or edit message).');
+      return;
+    }
+
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const recognition = new (SpeechRecognitionCtor as any)();
+      recognitionRef.current = recognition;
       recognition.lang = 'hi-IN';
       recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
       recognition.onstart = () => setIsListening(true);
-      recognition.onend = () => setIsListening(false);
-      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => {
+        setIsListening(false);
+        recognitionRef.current = null;
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      recognition.onerror = (err: any) => {
+        setIsListening(false);
+        recognitionRef.current = null;
+        const code = typeof err?.error === 'string' ? err.error : 'mic-unavailable';
+        setSpeechError(
+          code === 'not-allowed' || code === 'service-not-allowed'
+            ? 'Microphone permission denied—edit or pick a thread.'
+            : 'No speech captured or microphone unavailable.'
+        );
+      };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recognition.onresult = (event: any) => {
         const transcript = event?.results?.[0]?.[0]?.transcript;
@@ -171,10 +216,14 @@ export function OperatorCopilotCard({
       recognition.start();
     } catch {
       setIsListening(false);
+      recognitionRef.current = null;
+      setSpeechError('Could not initialize hi-IN speech recognizer.');
     }
   };
 
   const handleSelectThread = (thread: CustomerThread) => {
+    if (isDispatching) return;
+    setSpeechError(null);
     setSelectedThreadId(thread.id);
     setReadIds((prev) => ({ ...prev, [thread.id]: true }));
     setEditingInquiry(false);
@@ -231,8 +280,9 @@ export function OperatorCopilotCard({
               <button
                 key={thread.id}
                 type="button"
+                disabled={isDispatching}
                 onClick={() => handleSelectThread(thread)}
-                className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition ${
+                className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition disabled:cursor-wait disabled:opacity-60 ${
                   active
                     ? 'bg-sky-50/70 ring-1 ring-inset ring-sky-200/80'
                     : 'hover:bg-slate-50'
@@ -349,7 +399,7 @@ export function OperatorCopilotCard({
                   </div>
                 </div>
               ) : (
-                <p className="text-[14px] leading-relaxed text-slate-800">
+                <p className="break-words text-[14px] leading-relaxed text-slate-800">
                   {renderHighlightedInquiry(promptText, matches, snapshot?.rawInput)}
                 </p>
               )}
@@ -372,6 +422,9 @@ export function OperatorCopilotCard({
 
         {/* Bottom-Anchored Sahayak AI Smart-Reply Card */}
         <div className="shrink-0 border-t border-[#E2E8F0] bg-white px-6 py-4">
+          {speechError && (
+            <p className="mb-2 text-[11px] font-medium text-amber-700">{speechError}</p>
+          )}
           {isBlocked && blockedCopy ? (
             <div className="rounded-xl border border-rose-200 bg-rose-50/90 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -424,7 +477,7 @@ export function OperatorCopilotCard({
                 </span>
               </div>
 
-              <div className="mt-2.5 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700">
+              <div className="mt-2.5 break-words rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700">
                 {isDispatching
                   ? 'Analyzing inquiry and drafting privacy-safe reply…'
                   : snapshot

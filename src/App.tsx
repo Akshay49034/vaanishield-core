@@ -98,7 +98,12 @@ export default function App() {
     setBrokenAtIndex(integrity.brokenAtIndex);
   }, []);
 
+  const dispatchInFlightRef = useRef(false);
+  const approvingInFlightRef = useRef(false);
+
   const dispatchAgentFetch = useCallback(async (textToSend: string) => {
+    if (dispatchInFlightRef.current) return;
+    dispatchInFlightRef.current = true;
     setIsDispatching(true);
     try {
       const response = await window.fetch('/api/agent-dispatch', {
@@ -117,6 +122,7 @@ export default function App() {
         bodyPreview: bodyText,
       });
     } finally {
+      dispatchInFlightRef.current = false;
       setIsDispatching(false);
     }
   }, []);
@@ -154,8 +160,18 @@ export default function App() {
       void dispatchAgentFetch(CUSTOMER_THREADS[0].text);
     }, 500);
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPolicyEditorOpen(false);
+        setSdkModalOpen(false);
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
     return () => {
       window.clearTimeout(bootTimer);
+      window.removeEventListener('keydown', handleKeyDown);
       unsubMl();
       uninstallProxy();
     };
@@ -205,15 +221,39 @@ export default function App() {
   };
 
   const handleApproveHitl = async () => {
-    if (!snapshot) return;
-    const updated = await approveHitlAndRehydrate({
-      snapshot,
-      policy: activePackRef.current,
-      vault: vaultRef.current,
-      ledger: ledgerRef.current,
+    if (!snapshot || approvingInFlightRef.current) return;
+    approvingInFlightRef.current = true;
+    try {
+      const updated = await approveHitlAndRehydrate({
+        snapshot,
+        policy: activePackRef.current,
+        vault: vaultRef.current,
+        ledger: ledgerRef.current,
+      });
+      setSnapshot(updated);
+      await refreshAuditState();
+    } finally {
+      approvingInFlightRef.current = false;
+    }
+  };
+
+  const handleResetSession = () => {
+    if (dispatchInFlightRef.current) return;
+    vaultRef.current.destroyVault();
+    ledgerRef.current.clear();
+    setSnapshot(null);
+    setLastHttpResponse(null);
+    setAuditEntries([]);
+    setChainValid(true);
+    setBrokenAtIndex(null);
+    setSessionMetrics({
+      packetsIntercepted: 0,
+      piiSealedCount: 0,
+      threatsBlocked: 0,
+      latenciesMs: [],
     });
-    setSnapshot(updated);
-    await refreshAuditState();
+    setSelectedPackId(BASE_PACKS[0].id);
+    setPromptText(CUSTOMER_THREADS[0].text);
   };
 
   const handleSimulateTamper = async () => {
@@ -245,12 +285,14 @@ export default function App() {
   const statusLabel =
     viewMode === 'operator'
       ? 'Auto-Privacy Shield Active'
-      : mlTelemetry.ready && mlTelemetry.backend === 'WEBGPU'
-        ? 'WebGPU Shield Active'
-        : 'WebGPU/WASM Shield Active';
+      : mlTelemetry.ready && mlTelemetry.backend === 'HEURISTIC_FALLBACK'
+        ? 'EDGE GUARD READY (Heuristic + Verhoeff)'
+        : mlTelemetry.ready && mlTelemetry.backend === 'WEBGPU'
+          ? 'WebGPU Shield Active'
+          : 'WebGPU/WASM Shield Active';
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F8FAFC] text-slate-900">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#F8FAFC] text-slate-900">
       {/* Clean, Uncluttered 52px Top Navigation Bar */}
       <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4">
         {/* Left: VaaniShield v2 Mark + 2-Tab Pill Switcher */}
@@ -497,9 +539,16 @@ export default function App() {
             </div>
           </div>
 
-          <span className="hidden shrink-0 whitespace-nowrap font-mono text-[10px] font-medium text-slate-400 md:inline">
-            ZERO-TRUST BOUNDARY · NON-EXTRACTABLE KEYS
-          </span>
+          <button
+            type="button"
+            onClick={handleResetSession}
+            disabled={isDispatching}
+            title="Reset Merkle Ledger, KPI metrics, and active pipeline state"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
         </div>
       )}
 
@@ -521,7 +570,7 @@ export default function App() {
           snapshot={snapshot}
         />
       ) : (
-        <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[340px_1fr_380px]">
+        <main className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[340px_1fr_380px]">
           <SmbAgentSimulator
             activePack={activePack}
             onSelectPackId={(id) => {
