@@ -1,13 +1,4 @@
-export interface AuditEntry {
-  index: number;
-  timestamp: string;
-  stage: string;
-  actorRole: 'SYSTEM_EDGE' | 'OPERATOR' | 'POLICY_ENGINE';
-  policyVersion: string;
-  sanitizedSummary: string;
-  prevHash: string;
-  hash: string;
-}
+import type { AuditActorRole, AuditEntry, AuditStage } from './types';
 
 async function sha256Hex(payload: string): Promise<string> {
   const data = new TextEncoder().encode(payload);
@@ -17,20 +8,20 @@ async function sha256Hex(payload: string): Promise<string> {
     .join('');
 }
 
-export class HashChainedAuditLedger {
+export class MerkleAuditLedger {
   private chain: AuditEntry[] = [];
   private static GENESIS_HASH = '0'.repeat(64);
 
   public async append(params: {
-    stage: string;
-    actorRole: AuditEntry['actorRole'];
+    stage: AuditStage;
+    actorRole: AuditActorRole;
     policyVersion: string;
     sanitizedSummary: string;
   }): Promise<AuditEntry> {
     const index = this.chain.length;
     const timestamp = new Date().toISOString();
     const prevHash =
-      index === 0 ? HashChainedAuditLedger.GENESIS_HASH : this.chain[index - 1].hash;
+      index === 0 ? MerkleAuditLedger.GENESIS_HASH : this.chain[index - 1].hash;
 
     const canonicalPayload = JSON.stringify({
       index,
@@ -62,10 +53,12 @@ export class HashChainedAuditLedger {
     for (let i = 0; i < this.chain.length; i++) {
       const entry = this.chain[i];
       const expectedPrev =
-        i === 0 ? HashChainedAuditLedger.GENESIS_HASH : this.chain[i - 1].hash;
+        i === 0 ? MerkleAuditLedger.GENESIS_HASH : this.chain[i - 1].hash;
+
       if (entry.prevHash !== expectedPrev) {
         return { valid: false, brokenAtIndex: i };
       }
+
       const recomputed = await sha256Hex(
         JSON.stringify({
           index: entry.index,
@@ -77,21 +70,46 @@ export class HashChainedAuditLedger {
           prevHash: entry.prevHash,
         })
       );
+
       if (recomputed !== entry.hash) {
         return { valid: false, brokenAtIndex: i };
       }
     }
+
     return { valid: true, brokenAtIndex: null };
   }
 
-  // Simulates an attacker mutating historical audit records to prove cryptographic detection
   public simulateTamper(index: number): void {
     if (this.chain[index]) {
-      this.chain[index].sanitizedSummary += ' [TAMPERED_BY_ATTACKER]';
+      this.chain[index].sanitizedSummary += ' [TAMPERED_BY_ADVERSARY]';
     }
   }
 
   public getEntries(): AuditEntry[] {
     return this.chain.map((entry) => ({ ...entry }));
+  }
+
+  public getLatestHash(): string {
+    if (this.chain.length === 0) return MerkleAuditLedger.GENESIS_HASH;
+    return this.chain[this.chain.length - 1].hash;
+  }
+
+  public exportProofJson(): string {
+    return JSON.stringify(
+      {
+        schema: 'vaanishield.merkle-audit-proof.v2',
+        exportedAt: new Date().toISOString(),
+        genesisHash: MerkleAuditLedger.GENESIS_HASH,
+        headHash: this.getLatestHash(),
+        entryCount: this.chain.length,
+        entries: this.chain,
+      },
+      null,
+      2
+    );
+  }
+
+  public clear(): void {
+    this.chain = [];
   }
 }
