@@ -99,6 +99,8 @@ export default function App() {
 
   const [promptText, setPromptText] = useState<string>(CUSTOMER_THREADS[0].text);
   const [snapshot, setSnapshot] = useState<WireInterceptionSnapshot | null>(null);
+  const snapshotRef = useRef<WireInterceptionSnapshot | null>(null);
+  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
   const [isDispatching, setIsDispatching] = useState(false);
   const [lastHttpResponse, setLastHttpResponse] = useState<{
     status: number;
@@ -145,6 +147,7 @@ export default function App() {
   }, []);
 
   const dispatchInFlightRef = useRef(false);
+  const hasBootedRef = useRef(false);
   const approvingInFlightRef = useRef(false);
 
   const dispatchAgentFetch = useCallback(async (textToSend: string) => {
@@ -175,11 +178,12 @@ export default function App() {
 
   const handleApproveHitl = useCallback(
     async (fromRemoteTab = false) => {
-      if (!snapshot || approvingInFlightRef.current) return;
+      const currentSnap = snapshotRef.current;
+      if (!currentSnap || approvingInFlightRef.current) return;
       approvingInFlightRef.current = true;
       try {
         const updated = await approveHitlAndRehydrate({
-          snapshot,
+          snapshot: currentSnap,
           policy: activePackRef.current,
           vault: vaultRef.current,
           ledger: ledgerRef.current,
@@ -189,14 +193,14 @@ export default function App() {
         if (!fromRemoteTab) {
           channelRef.current?.postMessage({
             type: 'HITL_APPROVED_REMOTE',
-            requestId: snapshot.requestId,
+            requestId: currentSnap.requestId,
           });
         }
       } finally {
         approvingInFlightRef.current = false;
       }
     },
-    [refreshAuditState, snapshot]
+    [refreshAuditState]
   );
 
   useEffect(() => {
@@ -266,6 +270,8 @@ export default function App() {
     setDpdpRecords(dpdpRef.current.listRecords());
     void refreshAuditState();
     const bootTimer = window.setTimeout(() => {
+      if (hasBootedRef.current) return;
+      hasBootedRef.current = true;
       void dispatchAgentFetch(CUSTOMER_THREADS[0].text);
     }, 500);
 
