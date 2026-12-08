@@ -32,8 +32,8 @@ const DEFAULT_STAGE_META: Array<{
     title: 'Fetch Wire Proxy',
     subtitle: 'window.fetch() POST trap',
     defaultBadge: 'WIRE-TRAP',
-    x: 35,
-    y: 35,
+    x: 160,
+    y: 25,
   },
   {
     id: 'pii',
@@ -41,8 +41,8 @@ const DEFAULT_STAGE_META: Array<{
     title: 'AES-GCM PII Vault',
     subtitle: 'Verhoeff + Regex + NER',
     defaultBadge: 'AES-256-GCM',
-    x: 335,
-    y: 35,
+    x: 160,
+    y: 175,
   },
   {
     id: 'neural',
@@ -50,8 +50,8 @@ const DEFAULT_STAGE_META: Array<{
     title: 'ONNX Neural Guard',
     subtitle: 'Prompt-Injection Guard',
     defaultBadge: 'WASM',
-    x: 335,
-    y: 195,
+    x: 160,
+    y: 325,
   },
   {
     id: 'policy',
@@ -59,8 +59,8 @@ const DEFAULT_STAGE_META: Array<{
     title: 'Policy Graph Engine',
     subtitle: 'Tools & Discount Cap',
     defaultBadge: 'FSM',
-    x: 35,
-    y: 195,
+    x: 160,
+    y: 475,
   },
   {
     id: 'hitl',
@@ -68,8 +68,8 @@ const DEFAULT_STAGE_META: Array<{
     title: 'HITL Escrow Gate',
     subtitle: 'Human Gate + Decrypt',
     defaultBadge: 'FSM-ESCROW',
-    x: 35,
-    y: 355,
+    x: 160,
+    y: 625,
   },
   {
     id: 'ledger',
@@ -77,8 +77,8 @@ const DEFAULT_STAGE_META: Array<{
     title: 'SHA-256 Merkle Ledger',
     subtitle: 'Tamper-Evident Proof',
     defaultBadge: 'SHA-256',
-    x: 335,
-    y: 355,
+    x: 160,
+    y: 775,
   },
 ];
 
