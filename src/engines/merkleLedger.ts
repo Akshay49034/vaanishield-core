@@ -8,9 +8,40 @@ async function sha256Hex(payload: string): Promise<string> {
     .join('');
 }
 
+const LEDGER_STORAGE_KEY = 'vaanishield_merkle_ledger_v3';
+
 export class MerkleAuditLedger {
   private chain: AuditEntry[] = [];
   private static GENESIS_HASH = '0'.repeat(64);
+
+  constructor(persistToStorage = true) {
+    if (persistToStorage) {
+      this.hydrate();
+    }
+  }
+
+  private hydrate(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(LEDGER_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as AuditEntry[];
+      if (Array.isArray(parsed)) {
+        this.chain = parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private persist(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(LEDGER_STORAGE_KEY, JSON.stringify(this.chain));
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   public async append(params: {
     stage: AuditStage;
@@ -46,6 +77,7 @@ export class MerkleAuditLedger {
     };
 
     this.chain.push(entry);
+    this.persist();
     return entry;
   }
 
@@ -97,7 +129,7 @@ export class MerkleAuditLedger {
   public exportProofJson(): string {
     return JSON.stringify(
       {
-        schema: 'vaanishield.merkle-audit-proof.v2',
+        schema: 'vaanishield.merkle-audit-proof.v3',
         exportedAt: new Date().toISOString(),
         genesisHash: MerkleAuditLedger.GENESIS_HASH,
         headHash: this.getLatestHash(),
@@ -111,5 +143,6 @@ export class MerkleAuditLedger {
 
   public clear(): void {
     this.chain = [];
+    this.persist();
   }
 }

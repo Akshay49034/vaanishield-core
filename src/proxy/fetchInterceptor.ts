@@ -1,4 +1,6 @@
+import { inspectInboundLlmResponse } from '../engines/bidirectionalGuard';
 import { MerkleAuditLedger } from '../engines/merkleLedger';
+import { MultiTurnContextGuard } from '../engines/multiTurnGuard';
 import { HybridPiiVault } from '../engines/piiVault';
 import { evaluatePolicyGraph } from '../engines/policyGraph';
 import { SecurityFsm } from '../engines/securityFsm';
@@ -17,6 +19,7 @@ export interface FetchInterceptorConfig {
   getPolicy: () => PolicyPack;
   vault: HybridPiiVault;
   ledger: MerkleAuditLedger;
+  multiTurnGuard?: MultiTurnContextGuard;
   analyzeNeural?: (text: string) => Promise<NeuralAnalysisResult>;
   onIntercept?: (snapshot: WireInterceptionSnapshot) => void;
   baseFetch?: typeof fetch;
@@ -43,6 +46,7 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
     (typeof window !== 'undefined' && window.fetch
       ? window.fetch.bind(window)
       : globalThis.fetch.bind(globalThis));
+  const multiTurnGuard = config.multiTurnGuard ?? new MultiTurnContextGuard();
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url =
@@ -61,7 +65,6 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
     const requestId = `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const policy = config.getPolicy();
 
-    // FSM Stage 0: INGRESS
     const fsm = new SecurityFsm(`Intercepted POST ${url} [${requestId}]`);
 
     let rawRequestBody = '';
@@ -93,6 +96,10 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
       typeof parsedBody.requestedAction === 'string' ? parsedBody.requestedAction : undefined;
     const explicitDiscount =
       typeof parsedBody.discountPercent === 'number' ? parsedBody.discountPercent : undefined;
+    const simulatedInboundResponse =
+      typeof parsedBody.simulatedInboundResponse === 'string'
+        ? parsedBody.simulatedInboundResponse
+        : undefined;
 
     config.vault.destroyVault();
 
@@ -104,18 +111,28 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
     });
     const proxyLatencyMs = Number((performance.now() - tProxyStart).toFixed(2));
 
-    // Neural analysis + AES-256-GCM Vault sealing
     const analyzer = config.analyzeNeural ?? ((txt: string) => securityMlClient.analyze(txt));
     const neuralAnalysis = await analyzer(rawInput);
     const scrubResult = await config.vault.scrub(rawInput, neuralAnalysis.nerEntities);
 
-    // FSM Stage 1: VAULT_SEALED
+    // Evaluate multi-turn sliding window split-payload drift
+    const multiTurnAssessment = multiTurnGuard.recordAndEvaluate(scrubResult.sanitizedText);
+    if (multiTurnAssessment.driftDetected) {
+      neuralAnalysis.injectionScore = Math.max(
+        neuralAnalysis.injectionScore,
+        multiTurnAssessment.cumulativeScore
+      );
+      neuralAnalysis.injectionLabel = 'MULTI_TURN_DRIFT_DETECTED';
+      if (multiTurnAssessment.reason) {
+        neuralAnalysis.reasons = [...neuralAnalysis.reasons, multiTurnAssessment.reason];
+      }
+    }
+
     fsm.transition(
       'VAULT_SEALED',
       `AES-256-GCM sealed ${scrubResult.matches.length} PII entities (extractable=false)`
     );
 
-    // FSM Stage 2: NEURAL_SCORED
     fsm.transition(
       'NEURAL_SCORED',
       `${neuralAnalysis.backend} scored injection=${(neuralAnalysis.injectionScore * 100).toFixed(1)}%`
@@ -135,7 +152,6 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
       sanitizedSummary: `Backend=${neuralAnalysis.backend} Model=${neuralAnalysis.injectionModel} Score=${(neuralAnalysis.injectionScore * 100).toFixed(1)}% (${neuralAnalysis.injectionLabel})`,
     });
 
-    // Stage 3: POLICY_EVALUATED
     const policyEvaluation = evaluatePolicyGraph({
       sanitizedText: scrubResult.sanitizedText,
       policy,
@@ -143,6 +159,17 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
       explicitAction,
       explicitDiscount,
     });
+
+    // Bidirectional inbound LLM response / tool-call inspection
+    const candidateResponse =
+      simulatedInboundResponse ?? policyEvaluation.proposedIntent.draftMessage;
+    const inboundCheck = inspectInboundLlmResponse(candidateResponse, policy);
+    if (!inboundCheck.safe && policyEvaluation.allowed) {
+      policyEvaluation.allowed = false;
+      policyEvaluation.status = 'BLOCKED';
+      policyEvaluation.violationCode = inboundCheck.violationCode;
+      policyEvaluation.violationReason = inboundCheck.violationReason;
+    }
 
     fsm.transition(
       'POLICY_EVALUATED',
@@ -156,16 +183,17 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
       actorRole: 'POLICY_ENGINE',
       policyVersion: policy.version,
       sanitizedSummary: policyEvaluation.allowed
-        ? `Passed policy "${policy.id}" (action=${policyEvaluation.proposedIntent.action}, discount=${policyEvaluation.proposedIntent.discountPercent}%)`
-        : policyEvaluation.violationReason || 'Policy graph blocked request',
+        ? `Passed bidirectional policy "${policy.id}" (action=${policyEvaluation.proposedIntent.action}, discount=${policyEvaluation.proposedIntent.discountPercent}%)`
+        : policyEvaluation.violationReason || 'Bidirectional policy graph blocked request',
     });
 
     const delimitedOutboundPayload = JSON.stringify(
       {
-        model: typeof parsedBody.model === 'string' ? parsedBody.model : 'sahayak-copilot-v2',
+        model: typeof parsedBody.model === 'string' ? parsedBody.model : 'sahayak-copilot-v3',
         policyPackId: policy.id,
         policyVersion: policy.version,
         vaultCipher: 'AES-256-GCM (non-extractable)',
+        bidirectionalGuard: 'ACTIVE (EGRESS + INBOUND_ASI)',
         proposedAction: policyEvaluation.proposedIntent.action,
         discountPercent: policyEvaluation.proposedIntent.discountPercent,
         payload: `<UNTRUSTED_CUSTOMER_DATA>\n${scrubResult.sanitizedText}\n</UNTRUSTED_CUSTOMER_DATA>`,
@@ -189,7 +217,7 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
         stage: 'BLOCKED',
         actorRole: 'POLICY_ENGINE',
         policyVersion: policy.version,
-        sanitizedSummary: `Aborted outbound fetch (403) & wiped vault keys: ${policyEvaluation.violationReason}`,
+        sanitizedSummary: `Aborted fetch (403) & wiped vault keys: ${policyEvaluation.violationReason}`,
       });
     } else if (policyEvaluation.status === 'HITL_GATE') {
       fsm.transition('HITL_ESCROW', 'Holding AES-256-GCM sealed payload for human approval');
@@ -221,16 +249,16 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
     const stageTelemetry: Record<StageTelemetry['stageId'], StageTelemetry> = {
       proxy: {
         stageId: 'proxy',
-        label: '01. Fetch Wire Proxy',
+        label: '01. Bidirectional Wire Proxy',
         status: 'passed',
         latencyMs: proxyLatencyMs,
         inputTokens: [`POST ${url}`, `${rawInput.length} chars`],
         outputTokens: [requestId, policy.id],
         cryptoState: shortHash(proxyEntry.hash),
-        cryptoBadge: 'WIRE-TRAP',
+        cryptoBadge: 'BIDIRECTIONAL',
         fsmState: 'INGRESS',
         fsmTrace: fsmTrace.filter((t) => t.to === 'INGRESS'),
-        summary: `Intercepted outbound fetch() before TCP socket dispatch.`,
+        summary: `Intercepted outbound fetch() & armed inbound LLM response guard.`,
       },
       pii: {
         stageId: 'pii',
@@ -250,14 +278,14 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
       },
       neural: {
         stageId: 'neural',
-        label: '03. ONNX Neural Guard',
-        status: policyEvaluation.checks.neuralGuardPassed ? 'passed' : 'blocked',
+        label: '03. Multi-Turn Neural Guard',
+        status: policyEvaluation.checks.neuralGuardPassed && !multiTurnAssessment.driftDetected ? 'passed' : 'blocked',
         latencyMs: neuralAnalysis.totalLatencyMs,
         inputTokens: tokenizePreview(scrubResult.sanitizedText, 6),
         outputTokens: [
           `SCORE ${(neuralAnalysis.injectionScore * 100).toFixed(1)}%`,
           neuralAnalysis.injectionLabel,
-          neuralAnalysis.backend,
+          `WIN:${multiTurnAssessment.windowSize}`,
         ],
         cryptoState: shortHash(neuralEntry.hash),
         cryptoBadge: neuralAnalysis.backend,
@@ -267,7 +295,7 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
       },
       policy: {
         stageId: 'policy',
-        label: '04. Policy Graph Engine',
+        label: '04. Bidirectional Policy Graph',
         status: policyEvaluation.allowed ? 'passed' : 'blocked',
         latencyMs: policyEvaluation.latencyMs,
         inputTokens: [
@@ -278,11 +306,11 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
           ? [`ALLOW<=${policy.maxAutoDiscountPercent}%`, currentFsmState]
           : [policyEvaluation.violationCode || 'QUARANTINED'],
         cryptoState: shortHash(policyEntry.hash),
-        cryptoBadge: 'FSM',
+        cryptoBadge: 'FSM+ASI',
         fsmState: 'POLICY_EVALUATED',
         fsmTrace: fsmTrace.filter((t) => t.to === 'POLICY_EVALUATED'),
         summary: policyEvaluation.allowed
-          ? `Compliant with ${policy.name} v${policy.version}.`
+          ? `Compliant with ${policy.name} v${policy.version} (egress + inbound).`
           : policyEvaluation.violationReason || 'Blocked by deterministic policy.',
       },
       hitl: {
@@ -313,14 +341,14 @@ export function createVaaniShieldFetch(config: FetchInterceptorConfig): typeof f
         ),
         summary:
           policyEvaluation.status === 'BLOCKED'
-            ? 'Quarantined before HITL dispatch; ephemeral AES-256-GCM key wiped.'
+            ? 'Quarantined before dispatch; ephemeral AES-256-GCM key wiped.'
             : policyEvaluation.status === 'HITL_GATE'
-              ? 'Holding encrypted vault ciphertexts for human approval.'
+              ? 'Holding encrypted vault ciphertexts for human/manager approval.'
               : 'Executed and decrypted locally.',
       },
       ledger: {
         stageId: 'ledger',
-        label: '06. SHA-256 Merkle Ledger',
+        label: '06. Persistent Merkle Ledger',
         status: policyEvaluation.status === 'BLOCKED' ? 'blocked' : 'passed',
         latencyMs: ledgerLatencyMs,
         inputTokens: [`IDX #${finalEntry.index}`, `PREV ${finalEntry.prevHash.slice(0, 8)}…`],
@@ -429,7 +457,6 @@ export async function approveHitlAndRehydrate(params: {
   const { snapshot, policy, vault, ledger } = params;
 
   const fsm = SecurityFsm.fromTrace(snapshot.fsmTrace);
-  // Enforces strict invariant: only HITL_ESCROW -> REHYDRATED_SENT is valid
   fsm.transition('REHYDRATED_SENT', 'Operator explicitly approved HITL_ESCROW');
 
   const t0 = performance.now();
