@@ -164,6 +164,7 @@ export function CustomFirewallNode({ data }: NodeProps<Node<FirewallNodeData>>) 
       }
       className={`w-[254px] cursor-pointer overflow-hidden rounded-lg border bg-white transition hover:border-sky-500 ${borderTone}`}
     >
+      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-white !bg-slate-500" />
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !border-white !bg-slate-500" />
 
       {/* Hardware Telemetry Header */}
@@ -230,6 +231,8 @@ export function CustomFirewallNode({ data }: NodeProps<Node<FirewallNodeData>>) 
           </span>
         </div>
       </div>
+
+      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-white !bg-slate-500" />
       <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !border-white !bg-slate-500" />
     </motion.div>
   );
